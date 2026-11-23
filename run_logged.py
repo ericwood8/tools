@@ -6,9 +6,10 @@ The harness notifies you when this process exits, so there is no polling, no `sl
 the outer command then ends at once and the notification arrives before the work is done. The log (and the last N lines, default 40, minus lines
 matching --hide) are printed at the end, followed by `FINISHED exit=<code> seconds=<n>`. The log name is yours: use a new one per run, so a
 notification from an earlier run is never mistaken for this one. The exit code of this process is the command's.
-On Windows name a program Windows can start: "C:/Program Files/Git/bin/bash.exe" script.sh (a bare `bash` is WSL), dotnet, npm.cmd, python.
+On Windows name a program Windows can start: "C:/Program Files/Git/bin/bash.exe" script.sh (a bare `bash` is WSL), dotnet, npm, npx, python (the program is looked up on PATH first, so `npx` and `npm` find their .cmd files).
 """
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -35,6 +36,9 @@ def main():
             sys.exit(__doc__)
         rest = rest[2:]
 
+    program = shutil.which(command[0])
+    if program:
+        command[0] = program
     log.parent.mkdir(parents=True, exist_ok=True)
     started = time.time()
     with open(log, "w", encoding="utf-8", errors="replace") as out:
