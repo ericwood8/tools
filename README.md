@@ -1,5 +1,5 @@
 # tools
-Claude Code generic tools (Python 3, no packages; one PowerShell script and one SQL file that a Python tool runs). Repo-specific tools live in the repo (CodeGenNew: `Docs/Verification/Tools`; CriticalViewer: `tools/deploy/lightsail`).
+Claude Code generic tools (Python 3, no packages; one PowerShell script and one SQL file that a Python tool runs). Repo-specific tools live in the repo (CodeGenNew: `Docs/Verification/Tools`; CriticalViewer: `tools/deploy/lightsail` and `tools/verify`).
 
 | Script | Use |
 |---|---|
@@ -21,5 +21,6 @@ Claude Code generic tools (Python 3, no packages; one PowerShell script and one 
 | `screenshot.ps1` | Saves the whole virtual screen as a PNG (`-Out`); `-Process <wildcard>` also lists that process's top-level windows with their rectangles. For seeing a desktop app's real window size. |
 | `sql_column_survey.py` | Read-only survey of the column names of every user database on a SQL Server (`--server`, Windows authentication, sqlcmd): the number of names, how many are long, and the most frequent long words (`--known` leaves out words that already have an abbreviation). For choosing abbreviations from real names. |
 | `nuget_versions.py` | Latest stable and prerelease versions of NuGet packages from nuget.org (`ID [ID ...]`, `--major N` for one major, `--last N`), and `--deps VERSION` for the target frameworks and dependencies of one version. For planning an upgrade (does Aspire 17 target the framework I am moving to? which Swashbuckle needs which OpenApi?) instead of `curl` and `grep` on the flat container. Exit 1 when an id or version does not exist. |
+| `docker_ready.py` | Says whether the Docker engine answers (`docker info`, exit 0 up, 1 down). `--start` starts Docker Desktop (Windows) when it is down and waits up to `--timeout 180` s (exit 5 if it never answers, 3 if not installed), with a pointer to the docker skill's stale-socket fix. Starting Docker Desktop is a change on the machine: say so first. `--self-test` runs the wait loop against stubs. |
 
 Windows Python: pass `C:/x` paths (`compare_trees.py` and `spec_item.py` also accept Git Bash's `/c/x`). Each script prints its usage when run without arguments.
