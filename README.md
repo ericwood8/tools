@@ -3,6 +3,7 @@ Claude Code generic tools (Python 3, no packages; one PowerShell script and one 
 
 | Script | Use |
 |---|---|
+| `secret_scan.py` | Read-only scan of a git repository for secrets and personal data: the tracked files, or with `--history` every blob and commit message. Keys, tokens, JWTs, password-like literals, URLs with passwords, emails, user folders, phone and social security numbers, and `--name REGEX` for private names. Checks that none of the passwords in the private `CLAUDE.md` appear, without printing them. Exit 1 on a secret; read the review kinds yourself, and look at binary files by eye. |
 | `edit_text.py` | Exact-count replace that keeps CRLF. `replace_in_file` for one pair, `replace_many` or `FILE --json EDITS.json` for several (all or nothing). Use instead of a one-off script for a multi-line edit. |
 | `run_frontend_tests.py` | Installs (when needed) and runs the tests of a React or Angular app folder; prints the summary. |
 | `compare_trees.py` | Two source trees matched by file name (a prefix such as `E_` ignored): same, different, only in A, only in B. Comments, blank lines and line endings do not count. For generated against hand-written code. |
