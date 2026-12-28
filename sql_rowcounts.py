@@ -3,11 +3,16 @@
   python sql_rowcounts.py snapshot --server HOST --database NAME --out counts.json
   python sql_rowcounts.py diff --server HOST --database NAME counts.json
   python sql_rowcounts.py reseed --server HOST --database NAME counts.json [--dry-run]
+  python sql_rowcounts.py clean --server HOST --database NAME counts.json [--delete]
   python sql_rowcounts.py show --server HOST --database NAME [--nonzero]
 
 `diff` prints each table whose count changed (before, now, change), tables added or dropped and identity values that moved, and exits 1 when
 anything differs, else 0. After the test rows are deleted, `reseed` puts each moved identity back to the saved value; it deletes nothing, and
-skips a table whose row count differs or that holds an id beyond the saved value. It is the only action that writes.
+skips a table whose row count differs or that holds an id beyond the saved value.
+`clean` lists the rows whose identity is beyond the saved value, and with --delete deletes them (children first, retrying while a pass makes
+progress), reseeds, and compares the counts again. It stops before deleting when the older rows of a table do not add up to the saved count.
+It cannot find new rows in a table without an identity, and it does not undo updates to older rows. Use it only on a database where every row
+added since the snapshot is yours to delete. `reseed` and `clean --delete` are the only actions that write.
 Counts are exact (COUNT_BIG), through sqlcmd. Windows authentication, or --user with the password in SQLCMDPASSWORD (never a parameter).
 Keep the snapshot file outside the repository; it holds table names only.
 """
@@ -20,8 +25,9 @@ import sys
 CHUNK = 100
 
 
-def sqlcmd(args, query):
-    command = ["sqlcmd", "-S", args.server, "-d", args.database, "-b", "-W", "-h", "-1", "-s", "|", "-y", "0", "-Q", "SET NOCOUNT ON; " + query]
+def run_sqlcmd(args, query):
+    """(succeeded, output) of one batch."""
+    command = ["sqlcmd", "-S", args.server, "-d", args.database, "-b", "-I", "-W", "-h", "-1", "-s", "|", "-y", "0", "-Q", "SET NOCOUNT ON; " + query]
     if args.user:
         command += ["-U", args.user]
         if not os.environ.get("SQLCMDPASSWORD"):
@@ -29,9 +35,14 @@ def sqlcmd(args, query):
     else:
         command.append("-E")
     done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if done.returncode != 0:
-        sys.exit((done.stdout + done.stderr).strip())
-    return [line for line in done.stdout.splitlines() if line.strip()]
+    return done.returncode == 0, done.stdout if done.returncode == 0 else (done.stdout + done.stderr).strip()
+
+
+def sqlcmd(args, query):
+    done, output = run_sqlcmd(args, query)
+    if not done:
+        sys.exit(output)
+    return [line for line in output.splitlines() if line.strip()]
 
 
 def counts(args):
@@ -81,16 +92,75 @@ def reseed(args, saved, counts_now, identities_now):
     return 1 if skipped else 0
 
 
+def new_rows(args, saved, now):
+    """Tables holding rows added since the snapshot, as {name: WHERE clause}; None when the older rows do not add up."""
+    wheres = {}
+    for name, identity in saved["identities"].items():
+        if name in now:
+            column = identity["column"].replace("]", "]]")
+            wheres[name] = f"[{column}] {'>' if identity['increment'] > 0 else '<'} {identity['value']}"
+    found = {}
+    names = list(wheres)
+    added_rows = {}
+    for start in range(0, len(names), CHUNK):
+        union = " UNION ALL ".join(f"SELECT '{n.replace(chr(39), chr(39) * 2)}', COUNT_BIG(*) FROM {n} WHERE {wheres[n]}" for n in names[start:start + CHUNK])
+        for line in sqlcmd(args, union):
+            name, _, value = line.rpartition("|")
+            added_rows[name.strip()] = int(value)
+    for name, where in wheres.items():
+        added = added_rows.get(name, 0)
+        if not added:
+            continue
+        print(f"new      {name}: {added} rows, {now[name]} now, {saved['counts'][name]} before")
+        if now[name] - added != saved["counts"][name]:
+            print(f"stopping: older rows of {name} were added or removed too")
+            return None
+        found[name] = where
+    return found
+
+
+def clean(args, saved, now):
+    found = new_rows(args, saved, now)
+    if found is None:
+        return 1
+    for name in sorted(set(now) & set(saved["counts"])):
+        if name not in saved["identities"] and now[name] != saved["counts"][name]:
+            print(f"by hand  {name}: {saved['counts'][name]} -> {now[name]} (no identity, new rows cannot be told apart)")
+    if not args.delete:
+        print(f"{len(found)} tables to clean; nothing deleted (add --delete)")
+        return 0
+    pending = list(found)
+    while pending:
+        failed = []
+        for name in pending:
+            done, message = run_sqlcmd(args, f"DELETE FROM {name} WHERE {found[name]}")
+            if not done:
+                failed.append(name)
+                error = message
+        if len(failed) == len(pending):
+            print(f"stuck: {', '.join(failed)}\n{error}")
+            return 1
+        pending = failed
+    reseed(args, saved, counts(args), identities(args))
+    after = counts(args)
+    wrong = [name for name in sorted(saved["counts"]) if after.get(name) != saved["counts"][name]]
+    for name in wrong:
+        print(f"differs  {name}: {saved['counts'][name]} before, {after.get(name)} now")
+    print("row counts are the same as the snapshot" if not wrong else f"{len(wrong)} tables still differ")
+    return 1 if wrong else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["snapshot", "diff", "reseed", "show"])
-    parser.add_argument("file", nargs="?", help="snapshot file to compare with (diff, reseed)")
+    parser.add_argument("action", choices=["snapshot", "diff", "reseed", "clean", "show"])
+    parser.add_argument("file", nargs="?", help="snapshot file to compare with (diff, reseed, clean)")
     parser.add_argument("--server", required=True)
     parser.add_argument("--database", required=True)
     parser.add_argument("--user")
     parser.add_argument("--out", help="snapshot file to write (snapshot)")
     parser.add_argument("--nonzero", action="store_true")
     parser.add_argument("--dry-run", action="store_true", help="say what reseed would do")
+    parser.add_argument("--delete", action="store_true", help="let clean delete the rows it lists")
     args = parser.parse_args()
 
     now = counts(args)
@@ -113,10 +183,10 @@ def main():
     if saved["database"].lower() != args.database.lower():
         sys.exit(f"the snapshot is of {saved['database']}, not {args.database}")
     before = saved["counts"]
-    if args.action == "reseed":
+    if args.action in ("reseed", "clean"):
         if "identities" not in saved:
             sys.exit("the snapshot holds no identity values; take a new one")
-        return reseed(args, saved, now, identities(args))
+        return clean(args, saved, now) if args.action == "clean" else reseed(args, saved, now, identities(args))
     differences = 0
     for name in sorted(set(before) | set(now)):
         if name not in now:
